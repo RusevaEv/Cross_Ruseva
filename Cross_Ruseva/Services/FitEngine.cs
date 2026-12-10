@@ -6,14 +6,17 @@ namespace Cross_Ruseva.Services
     {
         public static ReliabilityMetrics EstimateWeibull(EquipmentDataset dataset)
         {
-            var times = dataset.OperatingTimes.OrderBy(t => t).ToList();
-            int n = times.Count;
+            var times = dataset.OperatingTimes
+                .Select(t => t.TimeValue)
+                .OrderBy(t => t)
+                .ToList();
 
+            int n = times.Count;
             double sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0, sumY2 = 0;
 
             for (int i = 0; i < n; i++)
             {
-                // Медианные ранги Бернарда
+                // медианные ранги Бернарда
                 double f = (i + 1 - 0.3) / (n + 0.4);
                 double x = Math.Log(times[i]);
                 double y = Math.Log(-Math.Log(1.0 - f));

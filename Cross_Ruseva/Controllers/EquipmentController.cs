@@ -1,8 +1,10 @@
+using Cross_Ruseva.Data;
 using Cross_Ruseva.Dtos;
 using Cross_Ruseva.Models;
 using Cross_Ruseva.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 
 namespace Cross_Ruseva.Controllers
 {
@@ -10,72 +12,102 @@ namespace Cross_Ruseva.Controllers
     [Route("api/[controller]")]
     public class EquipmentController : ControllerBase
     {
-        // READ: Все выборки (доступно всем)
-        [HttpGet("datasets")]
-        public IActionResult GetAllDatasets()
+        private readonly AppDbContext _context;
+
+        // внедрение зависимости контекста БД - из MvcMovie
+        public EquipmentController(AppDbContext context)
         {
-            return Ok(DataStore.Datasets);
+            _context = context;
         }
 
-        // READ: Одна выборка по int ID
-        [HttpGet("datasets/{id:int}")]
-        public IActionResult GetDatasetById(int id)
+        // READ - все выборки из БД SQLite для всех
+        [HttpGet("datasets")]
+        public async Task<IActionResult> GetAllDatasets()
         {
-            var dataset = DataStore.Datasets.FirstOrDefault(d => d.Id == id);
+            var datasets = await _context.Datasets
+                .Include(d => d.OperatingTimes)
+                .Include(d => d.Metrics)
+                .ToListAsync();
+
+            return Ok(datasets);
+        }
+
+        // READ - одна выборка по int ID для всех
+        [HttpGet("datasets/{id:int}")]
+        public async Task<IActionResult> GetDatasetById(int id)
+        {
+            var dataset = await _context.Datasets
+                .Include(d => d.OperatingTimes)
+                .Include(d => d.Metrics)
+                .FirstOrDefaultAsync(d => d.Id == id);
+
             if (dataset == null)
                 return NotFound($"Датасет с ID = {id} не найден.");
 
             return Ok(dataset);
         }
 
-        // CREATE: Создание выборки с жесткой валидацией DTO
+        // CREATE - создание выборки в БД с валидацией DTO уже не для всех
         [HttpPost("datasets")]
         [Authorize(Roles = "Admin")]
-        public IActionResult CreateDataset([FromBody] CreateDatasetDto dto)
+        public async Task<IActionResult> CreateDataset([FromBody] CreateDatasetDto dto)
         {
             var dataset = new EquipmentDataset
             {
-                Id = DataStore.GetNextDatasetId(),
                 Name = dto.Name,
                 OperatingTimes = dto.OperatingTimes
+                    .Select(t => new OperatingTimeRecord { TimeValue = t })
+                    .ToList()
             };
 
-            DataStore.Datasets.Add(dataset);
+            _context.Datasets.Add(dataset);
+            await _context.SaveChangesAsync();
+
             return CreatedAtAction(nameof(GetDatasetById), new { id = dataset.Id }, dataset);
         }
 
-        // UPDATE: Обновление выборки по int ID
+        // UPDATE - обновление выборки в БД по int ID
         [HttpPut("datasets/{id:int}")]
         [Authorize(Roles = "Admin")]
-        public IActionResult UpdateDataset(int id, [FromBody] CreateDatasetDto dto)
+        public async Task<IActionResult> UpdateDataset(int id, [FromBody] CreateDatasetDto dto)
         {
-            var dataset = DataStore.Datasets.FirstOrDefault(d => d.Id == id);
+            var dataset = await _context.Datasets
+                .Include(d => d.OperatingTimes)
+                .FirstOrDefaultAsync(d => d.Id == id);
+
             if (dataset == null)
                 return NotFound($"Датасет с ID = {id} не найден.");
 
             dataset.Name = dto.Name;
-            dataset.OperatingTimes = dto.OperatingTimes;
+
+            // обновление
+            _context.OperatingTimes.RemoveRange(dataset.OperatingTimes);
+            dataset.OperatingTimes = dto.OperatingTimes
+                .Select(t => new OperatingTimeRecord { TimeValue = t })
+                .ToList();
+
+            await _context.SaveChangesAsync();
             return Ok(dataset);
         }
 
-        // DELETE: Каскадное удаление выборки и связанных метрик
+        // DELETE - каскадное удаление выборки (OperatingTimes и Metrics удалятся сами в БД)
         [HttpDelete("datasets/{id:int}")]
         [Authorize(Roles = "Admin")]
-        public IActionResult DeleteDataset(int id)
+        public async Task<IActionResult> DeleteDataset(int id)
         {
-            var dataset = DataStore.Datasets.FirstOrDefault(d => d.Id == id);
+            var dataset = await _context.Datasets.FindAsync(id);
             if (dataset == null)
                 return NotFound($"Датасет с ID = {id} не найден.");
 
-            DataStore.Datasets.Remove(dataset);
-            DataStore.Metrics.RemoveAll(m => m.DatasetId == id);
+            _context.Datasets.Remove(dataset);
+            await _context.SaveChangesAsync();
             return NoContent();
         }
 
-        // CREATE (CSV): Загрузка выборки из CSV-файла
+        // CREATE (CSV) - загрузка выборки из CSV-файла в БД
         [HttpPost("datasets/upload-csv")]
         [Authorize(Roles = "Admin")]
-        public IActionResult UploadCsv(IFormFile file)
+        public async Task<IActionResult> UploadCsv(IFormFile file)
         {
             if (file == null || file.Length == 0)
                 return BadRequest("Файл не выбран или пуст.");
@@ -89,100 +121,115 @@ namespace Cross_Ruseva.Controllers
 
             var dataset = new EquipmentDataset
             {
-                Id = DataStore.GetNextDatasetId(),
                 Name = Path.GetFileNameWithoutExtension(file.FileName),
                 OperatingTimes = times
+                    .Select(t => new OperatingTimeRecord { TimeValue = t })
+                    .ToList()
             };
 
-            DataStore.Datasets.Add(dataset);
+            _context.Datasets.Add(dataset);
+            await _context.SaveChangesAsync();
+
             return CreatedAtAction(nameof(GetDatasetById), new { id = dataset.Id }, dataset);
         }
 
-        // CREATE (Synthetic): Генерация синтетической выборки Вейбулла
+        // CREATE (Synthetic) - генерация синтетической выборки Вейбулла и сохранение в БД
         [HttpPost("datasets/generate-synthetic")]
         [Authorize(Roles = "Admin")]
-        public IActionResult GenerateSynthetic([FromBody] GenerateWeibullDto dto)
+        public async Task<IActionResult> GenerateSynthetic([FromBody] GenerateWeibullDto dto)
         {
             var times = DataGeneratorService.GenerateWeibull(dto.Alpha, dto.Beta, dto.Count);
             var dataset = new EquipmentDataset
             {
-                Id = DataStore.GetNextDatasetId(),
                 Name = dto.Name,
                 IsSynthetic = true,
                 OperatingTimes = times
+                    .Select(t => new OperatingTimeRecord { TimeValue = t })
+                    .ToList()
             };
 
-            DataStore.Datasets.Add(dataset);
+            _context.Datasets.Add(dataset);
+            await _context.SaveChangesAsync();
+
             return CreatedAtAction(nameof(GetDatasetById), new { id = dataset.Id }, dataset);
         }
 
-        // MATH: Расчет параметров Вейбулла (Alpha, Beta, R^2)
+        // MATH -  расчет параметров Вейбулла и сохранение в таблицу Metrics
         [HttpPost("datasets/{id:int}/estimate-weibull")]
         [Authorize(Roles = "Admin")]
-        public IActionResult EstimateWeibull(int id)
+        public async Task<IActionResult> EstimateWeibull(int id)
         {
-            var dataset = DataStore.Datasets.FirstOrDefault(d => d.Id == id);
+            var dataset = await _context.Datasets
+                .Include(d => d.OperatingTimes)
+                .Include(d => d.Metrics)
+                .FirstOrDefaultAsync(d => d.Id == id);
+
             if (dataset == null)
                 return NotFound($"Датасет с ID = {id} не найден.");
 
-            var metrics = FitEngine.EstimateWeibull(dataset);
-            metrics.Id = DataStore.GetNextMetricsId();
+            if (dataset.Metrics != null)
+            {
+                _context.Metrics.Remove(dataset.Metrics);
+                await _context.SaveChangesAsync();
+            }
 
-            DataStore.Metrics.RemoveAll(m => m.DatasetId == id);
-            DataStore.Metrics.Add(metrics);
+            var metrics = FitEngine.EstimateWeibull(dataset);
+            _context.Metrics.Add(metrics);
+            await _context.SaveChangesAsync();
 
             return Ok(new
             {
-                Message = "Расчет Вейбулла выполнен успешно",
+                Message = "Расчет Вейбулла выполнен и сохранен в БД",
                 Phase = metrics.GetLifecyclePhase(),
                 MTTF = dataset.CalculateMeanTimeToFailure(),
                 Metrics = metrics
             });
         }
 
-        // LINQ (Select + объединение): Сводный отчет по всему оборудованию
+        // LINQ (Include + Select) - сводный отчет с объединением таблиц из БД
         [HttpGet("reports/summary")]
         [Authorize]
-        public IActionResult GetSummaryReport()
+        public async Task<IActionResult> GetSummaryReport()
         {
-            var report = DataStore.Metrics
-                .Select(m =>
+            var metricsList = await _context.Metrics
+                .Include(m => m.Dataset)
+                    .ThenInclude(d => d!.OperatingTimes)
+                .ToListAsync();
+
+            var report = metricsList
+                .Select(m => new
                 {
-                    var ds = DataStore.Datasets.FirstOrDefault(d => d.Id == m.DatasetId);
-                    return new
-                    {
-                        DatasetId = m.DatasetId,
-                        EquipmentName = ds?.Name ?? "Неизвестно",
-                        MTTF = ds?.CalculateMeanTimeToFailure() ?? 0,
-                        m.Alpha,
-                        m.Beta,
-                        m.RSquared,
-                        LifecyclePhase = m.GetLifecyclePhase(),
-                        ReliabilityAt500h = m.CalculateReliability(500)
-                    };
+                    DatasetId = m.DatasetId,
+                    EquipmentName = m.Dataset?.Name ?? "Неизвестно",
+                    MTTF = m.Dataset?.CalculateMeanTimeToFailure() ?? 0,
+                    m.Alpha,
+                    m.Beta,
+                    m.RSquared,
+                    LifecyclePhase = m.GetLifecyclePhase(),
+                    ReliabilityAt500h = m.CalculateReliability(500)
                 })
                 .ToList();
 
             return Ok(report);
         }
 
-        // LINQ (Where + Select): Критическое оборудование (Beta > 2.0)
+        // LINQ (Where на уровне SQL + Select) - критическое оборудование (Beta > 2.0)
         [HttpGet("reports/critical")]
         [Authorize]
-        public IActionResult GetCriticalEquipment()
+        public async Task<IActionResult> GetCriticalEquipment()
         {
-            var critical = DataStore.Metrics
+            var criticalMetrics = await _context.Metrics
+                .Include(m => m.Dataset)
                 .Where(m => m.Beta > 2.0)
-                .Select(m =>
+                .ToListAsync();
+
+            var critical = criticalMetrics
+                .Select(m => new
                 {
-                    var ds = DataStore.Datasets.FirstOrDefault(d => d.Id == m.DatasetId);
-                    return new
-                    {
-                        DatasetId = m.DatasetId,
-                        EquipmentName = ds?.Name ?? "Неизвестно",
-                        m.Beta,
-                        Warning = "Критический износ! Требуется планово-предупредительный ремонт."
-                    };
+                    DatasetId = m.DatasetId,
+                    EquipmentName = m.Dataset?.Name ?? "Неизвестно",
+                    m.Beta,
+                    Warning = "Критический износ! Требуется планово-предупредительный ремонт."
                 })
                 .ToList();
 

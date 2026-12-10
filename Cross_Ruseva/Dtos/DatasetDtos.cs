@@ -12,7 +12,6 @@ namespace Cross_Ruseva.Dtos
         [MinLength(3, ErrorMessage = "Для расчета надежности требуется минимум 3 значения наработки")]
         public List<double> OperatingTimes { get; set; } = new();
 
-        // Жесткая входная валидация вместо тихой очистки
         public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
         {
             if (OperatingTimes.Any(t => t <= 0 || double.IsNaN(t) || double.IsInfinity(t)))

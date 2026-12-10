@@ -18,7 +18,6 @@ namespace Cross_Ruseva.Services
                 var rawLine = reader.ReadLine();
                 if (string.IsNullOrWhiteSpace(rawLine)) continue;
 
-                // Поддержка точек, запятых и точек с запятой
                 var parts = rawLine.Split(new[] { ';', '	' }, StringSplitOptions.RemoveEmptyEntries);
                 foreach (var part in parts)
                 {
@@ -30,7 +29,7 @@ namespace Cross_Ruseva.Services
                         else
                             times.Add(value);
                     }
-                    else if (lineNumber > 1) // Игнорируем возможный текстовый заголовок в 1-й строке
+                    else if (lineNumber > 1)
                     {
                         errors.Add($"Строка {lineNumber}: '{part}' не является числом.");
                     }

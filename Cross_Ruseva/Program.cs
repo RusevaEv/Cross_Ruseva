@@ -1,20 +1,27 @@
 using System.Text;
+using Cross_Ruseva.Data;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// подключение базы данных SQLite через Entity Framework Core - из MvcMovie
+// это внедрение зависимостей
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseSqlite(builder.Configuration.GetConnectionString("DefaultConnection")));
+
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
 
-// Настройка Swagger с поддержкой кнопки Authorize (Bearer Token)
+// swagger
 builder.Services.AddSwaggerGen(options =>
 {
     options.SwaggerDoc("v1", new OpenApiInfo
     {
         Title = "Cross_Ruseva Reliability API",
-        Version = "v2.0",
+        Version = "v3.0 (EF Core + SQLite)",
         Description = "API для анализа надежности оборудования (распределение Вейбулла-Гнеденко)"
     });
 
@@ -44,7 +51,7 @@ builder.Services.AddSwaggerGen(options =>
     });
 });
 
-// Настройка JWT-аутентификации
+// JWT-аутентификация
 var jwtKey = builder.Configuration["Jwt:Key"] ?? "SuperSecretKeyForCrossRusevaDiplomaProject2026!";
 var jwtIssuer = builder.Configuration["Jwt:Issuer"] ?? "Cross_Ruseva_API";
 var jwtAudience = builder.Configuration["Jwt:Audience"] ?? "Cross_Ruseva_Clients";
@@ -67,6 +74,12 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
 builder.Services.AddAuthorization();
 
 var app = builder.Build();
+
+// инициализация БД и начальных данных при запуске - из MvcMovie
+using (var scope = app.Services.CreateScope())
+{
+    SeedData.Initialize(scope.ServiceProvider);
+}
 
 if (app.Environment.IsDevelopment())
 {
